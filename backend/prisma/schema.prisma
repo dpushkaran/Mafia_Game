@@ -1,0 +1,277 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(uuid())
+  username      String    @unique
+  email         String    @unique
+  passwordHash  String
+  avatar        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Friends
+  sentFriendRequests     FriendRequest[] @relation("Sender")
+  receivedFriendRequests FriendRequest[] @relation("Receiver")
+  friendships            Friendship[]    @relation("User1")
+  friendships2          Friendship[]    @relation("User2")
+
+  // Game participation
+  gamePlayers GamePlayer[]
+  gameHosts   Game[]       @relation("Host")
+  rooms       Room[]       @relation("RoomHost")
+
+  // Progression
+  matchHistory MatchHistory[]
+  badges       UserBadge[]
+  achievements Achievement[]
+
+  @@map("users")
+}
+
+model FriendRequest {
+  id          String   @id @default(uuid())
+  senderId    String
+  receiverId  String
+  status      String   @default("pending") // pending, accepted, rejected
+  createdAt   DateTime @default(now())
+
+  sender   User @relation("Sender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("Receiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([senderId, receiverId])
+  @@map("friend_requests")
+}
+
+model Friendship {
+  id        String   @id @default(uuid())
+  user1Id   String
+  user2Id   String
+  createdAt DateTime @default(now())
+
+  user1 User @relation("User1", fields: [user1Id], references: [id], onDelete: Cascade)
+  user2 User @relation("User2", fields: [user2Id], references: [id], onDelete: Cascade)
+
+  @@unique([user1Id, user2Id])
+  @@map("friendships")
+}
+
+model Room {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  isPublic    Boolean  @default(true)
+  maxPlayers  Int      @default(16)
+  hostId      String
+  gameId      String?  @unique
+  status      String   @default("waiting") // waiting, in-game, finished
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  host   User  @relation("RoomHost", fields: [hostId], references: [id], onDelete: Cascade)
+  game   Game?
+  players RoomPlayer[]
+
+  @@map("rooms")
+}
+
+model RoomPlayer {
+  id        String   @id @default(uuid())
+  roomId    String
+  userId    String
+  joinedAt  DateTime @default(now())
+
+  room Room @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@map("room_players")
+}
+
+model Game {
+  id              String   @id @default(uuid())
+  roomId          String   @unique
+  hostId          String
+  status          String   // waiting, night, day, finished
+  phase           Int      @default(1)
+  dayNumber       Int      @default(1)
+  theme           String   @default("classic")
+  houseRules      Json     // Store house rules configuration
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  finishedAt      DateTime?
+
+  host     User         @relation("Host", fields: [hostId], references: [id])
+  room     Room         @relation(fields: [roomId], references: [id])
+  players  GamePlayer[]
+  events   GameEvent[]
+  story    GameStory[]
+  analytics GameAnalytics?
+
+  @@map("games")
+}
+
+model GamePlayer {
+  id            String   @id @default(uuid())
+  gameId        String
+  userId        String
+  role          String
+  alignment     String   // town, mafia, neutral
+  isAlive       Boolean  @default(true)
+  isConnected   Boolean  @default(true)
+  isSpectator   Boolean  @default(false)
+  joinedAt      DateTime @default(now())
+
+  game   Game   @relation(fields: [gameId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id])
+  votes  Vote[]
+  actions NightAction[]
+
+  @@unique([gameId, userId])
+  @@map("game_players")
+}
+
+model NightAction {
+  id          String   @id @default(uuid())
+  gameId      String
+  playerId    String
+  actionType  String   // kill, protect, investigate, roleblock, etc.
+  targetId    String?
+  result      Json?    // Store action results
+  phase       Int
+  dayNumber   Int
+  createdAt   DateTime @default(now())
+
+  player GamePlayer @relation(fields: [playerId], references: [id])
+  game   Game      @relation(fields: [gameId], references: [id])
+
+  @@map("night_actions")
+}
+
+model Vote {
+  id          String   @id @default(uuid())
+  gameId      String
+  voterId     String
+  targetId    String?  // null for no vote
+  phase       Int
+  dayNumber   Int
+  isAnonymous Boolean  @default(false)
+  createdAt   DateTime @default(now())
+
+  voter GamePlayer @relation("Voter", fields: [voterId], references: [id])
+  target GamePlayer? @relation("Target", fields: [targetId], references: [id])
+  game   Game       @relation(fields: [gameId], references: [id])
+
+  @@map("votes")
+}
+
+model GameEvent {
+  id          String   @id @default(uuid())
+  gameId      String
+  eventType   String   // kill, lynch, role_reveal, etc.
+  description String
+  data        Json?
+  phase       Int
+  dayNumber   Int
+  createdAt   DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@map("game_events")
+}
+
+model GameStory {
+  id          String   @id @default(uuid())
+  gameId      String
+  storyType   String   // intro, night_event, death, twist, summary
+  content     String
+  theme       String
+  phase       Int?
+  dayNumber   Int?
+  createdAt   DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@map("game_stories")
+}
+
+model GameAnalytics {
+  id                String   @id @default(uuid())
+  gameId            String   @unique
+  totalPhases       Int
+  totalKills        Int
+  totalLynches      Int
+  votingPatterns    Json
+  rolePerformance   Json
+  eventLog          Json
+  createdAt         DateTime @default(now())
+
+  game Game @relation(fields: [gameId], references: [id], onDelete: Cascade)
+
+  @@map("game_analytics")
+}
+
+model MatchHistory {
+  id          String   @id @default(uuid())
+  userId      String
+  gameId      String
+  role        String
+  alignment   String
+  won         Boolean
+  survived    Boolean
+  kills       Int      @default(0)
+  votes       Int      @default(0)
+  accuracy    Float?
+  playedAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("match_history")
+}
+
+model Badge {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String
+  icon        String
+  rarity      String   // common, rare, epic, legendary
+
+  userBadges UserBadge[]
+
+  @@map("badges")
+}
+
+model UserBadge {
+  id        String   @id @default(uuid())
+  userId    String
+  badgeId   String
+  earnedAt  DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  badge Badge @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, badgeId])
+  @@map("user_badges")
+}
+
+model Achievement {
+  id          String   @id @default(uuid())
+  userId      String
+  type        String   // solo_mafia_win, last_villager_survive, etc.
+  description String
+  earnedAt    DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("achievements")
+}
+
